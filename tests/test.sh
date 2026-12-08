@@ -1,7 +1,8 @@
 #!/bin/bash
 
 mkdir -p /logs/verifier
-python3 -I -m pytest /tests/test_outputs.py -rA
+export PYTHONDONTWRITEBYTECODE=1
+python3 -I -m pytest /tests/test_outputs.py -rA -v
 
 if [ $? -eq 0 ]; then
   echo 1 > /logs/verifier/reward.txt

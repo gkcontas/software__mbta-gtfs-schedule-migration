@@ -1,8 +1,15 @@
-<!--
-Agent-facing task prompt. The agent works in the container and must reach the
-end-state this describes (e.g. build/compile something, configure a service,
-fix a failing program, transform a dataset). State the task goal and the target
-end-state (required output files/paths/values). Do NOT describe the step-by-step
-solution or name anything under tests/. Delete this whole comment — lint fails
-if it remains, since the agent sees this file verbatim.
--->
+Migrate the Red Line's December 24-28, 2025 records using the installed tools. Preserve original records and software. Leave /app/db.sqlite3 active. Reruns must give identical results.
+
+Keep every observation. Link it only when its code and platform identify one scheduled stop that service day. Review each code daily. Published codes claim their own trips first. Others need a unique best match on exact planned departure times at two or more distinct platforms. Award a free trip to its sole strongest claimant. Leave other claims open without trying runners-up.
+
+Each accepted run gives its block one vote per vehicle seen at two or more distinct platforms. Assign eligible vehicles to blocks without reusing either, maximizing daily votes. For every block report all equally optimal choices, including possible vacancy. Withdraw each run's votes separately, keeping trip decisions fixed. Record revised choices for changed blocks only.
+
+For December 25-28, report departures and observations by service day and Boston calendar day, including Christmas and overnight service. Use movement time, otherwise stop time, for observations. Start each day's replay with no runs and vacant blocks. Process each minute together, label it by its start, and admit untimed records together at closing. Keep each run's first decision and every change to any run or block.
+
+The read-only desk must immediately reflect partial deliveries, withdrawals, restorations and corrections while preserving the archive. Show current decisions and each voting vehicle's observed run, published trip, block and distinct platform count. Each dated report must give identical answers on one-day and five-day deliveries within twice its single-day work reading.
+
+Cover Alewife, Ashmont and Braintree nightly, 6 pm-6 am Boston time, starting December 24-27. Assign shifts by scheduled terminal time. Identify accepted runs by service day and observed code. Use stop time at the last platform and movement time at the first. Use only platforms appearing once on that trip. For missing times, adjust the scheduled terminal time by how early or late the nearest two such readings were along the trip. Keep the range and the nearest reading's vehicle. One reading suffices. Omit ends without readings.
+
+Within each terminal shift, pair opposite-direction arrivals and departures once. Allow 2-45 minutes throughout their possible ranges. Maximize coverage, then known vehicle matches, then minimize the longest possible layover. Report all three figures and every departure's possible arrivals or spare. Withdraw each arrival separately. Record revised figures and changed choices.
+
+Publish one advance book of compatible optimal instructions. Hourly from 6 pm through 5 am, rehearse a separate region-wide recall for each vehicle that could still arrive. Remove its arrivals whose latest time is at or after the briefing. Freeze departures whose earliest time precedes the briefing. Apply each desk's priorities, then minimize changed instructions. Rank recalls by regional spares, then unconfirmed covered turns, then changes. Choose the book minimizing these totals from worst recall to best, counting repeats. Keep every recall's figures and changed instructions alongside the original.

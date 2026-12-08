@@ -1,0 +1,132 @@
+{
+  "source_archive": {
+    "url": "https://cdn.mbtace.com/archive/20251224.zip",
+    "sha256": "c68d9e7f66269ad9b96643a6b647cc82412f144370f26003482784ad3723e930",
+    "feed_validity": "2025-12-24 through 2025-12-28"
+  },
+  "reduced_fixture": {
+    "description": "All route_id='Red' trips active on each of Dec 24-28, 2025 with their stop_times, stops, calendar, and calendar_dates records.",
+    "route_id": "Red",
+    "extraction_script": "author/extract_fixture.py",
+    "trip_count": 1946,
+    "stop_count": 44,
+    "service_ids": [
+      "RTL12026-hms16011-Weekday-01",
+      "ChristmasDay-NewYearsDay",
+      "RTL12026-hms16fr1-Weekday-01",
+      "WinterSaturday",
+      "RTL12026-hms16017-Sunday-01"
+    ],
+    "stop_times_count": 34050,
+    "calendar_count": 5,
+    "calendar_date_count": 8
+  },
+  "coverage_by_service_date": {
+    "2025-12-24": {
+      "trips": 446,
+      "stop_times": 7804,
+      "post_midnight_trips": 22
+    },
+    "2025-12-25": {
+      "trips": 342,
+      "stop_times": 5984,
+      "post_midnight_trips": 21
+    },
+    "2025-12-26": {
+      "trips": 454,
+      "stop_times": 7944,
+      "post_midnight_trips": 30
+    },
+    "2025-12-27": {
+      "trips": 362,
+      "stop_times": 6334,
+      "post_midnight_trips": 27
+    },
+    "2025-12-28": {
+      "trips": 342,
+      "stop_times": 5984,
+      "post_midnight_trips": 21
+    },
+    "total_trip_instances": 1946,
+    "total_stop_times": 34050
+  },
+  "overlap_analysis": {
+    "description": "Across each adjacent in-range date pair, the prior day's post-midnight departures and the new day's early/daytime services overlap at all 44 Red Line stops.",
+    "per_pair": {
+      "2025-12-24_2025-12-25": 44,
+      "2025-12-25_2025-12-26": 44,
+      "2025-12-26_2025-12-27": 44,
+      "2025-12-27_2025-12-28": 44
+    }
+  },
+  "calendar_regimes": {
+    "description": "Dec 24 is Wednesday weekday, Dec 25 is Christmas (holiday exception), Dec 26 is Friday, Dec 27 is Saturday, Dec 28 is Sunday.",
+    "exceptions": {
+      "2025-12-25": {
+        "addition": "ChristmasDay-NewYearsDay (type 1)",
+        "removal": "RTL12026-hms16011-Weekday-01 (type 2)"
+      }
+    }
+  },
+  "civil_reporting_window": {
+    "start": "2025-12-25",
+    "end": "2025-12-28",
+    "note": "Both preceding and current service dates within the feed window"
+  },
+  "attribution": "MassDOT/MBTA GTFS data licensed per https://github.com/mbta/gtfs-documentation/blob/master/developers-license-agreement.pdf",
+  "derived": true,
+  "derived_from": "Full MBTA GTFS archive dated 2025-12-24",
+  "lamp_source": {
+    "description": "Real independently collected MBTA LAMP Subway On-Time Performance v1 data, filtered to route_id='Red' for service dates 2025-12-24 through 2025-12-28. Each (service_date, trip_id, stop_id) key is unique. Vehicle/stop events derive from GTFS-Realtime VehiclePosition and StopTimeUpdate.",
+    "source_url": "https://performancedata.mbta.com/lamp/subway-on-time-performance-v1/",
+    "schema_url": "https://github.com/mbta/lamp/blob/main/Data_Dictionary.md",
+    "index_url": "https://performancedata.mbta.com/lamp/subway-on-time-performance-v1/index.csv",
+    "extract_script": "author/extract_lamp.py",
+    "per_date_parquet_urls": {
+      "2025-12-24": "https://performancedata.mbta.com/lamp/subway-on-time-performance-v1/2025-12-24-subway-on-time-performance-v1.parquet",
+      "2025-12-25": "https://performancedata.mbta.com/lamp/subway-on-time-performance-v1/2025-12-25-subway-on-time-performance-v1.parquet",
+      "2025-12-26": "https://performancedata.mbta.com/lamp/subway-on-time-performance-v1/2025-12-26-subway-on-time-performance-v1.parquet",
+      "2025-12-27": "https://performancedata.mbta.com/lamp/subway-on-time-performance-v1/2025-12-27-subway-on-time-performance-v1.parquet",
+      "2025-12-28": "https://performancedata.mbta.com/lamp/subway-on-time-performance-v1/2025-12-28-subway-on-time-performance-v1.parquet"
+    },
+    "per_date_row_counts": {
+      "2025-12-24": 7153,
+      "2025-12-25": 5874,
+      "2025-12-26": 7618,
+      "2025-12-27": 5733,
+      "2025-12-28": 5620
+    },
+    "total_rows": 31998,
+    "projected_columns": [
+      "service_date",
+      "trip_id",
+      "stop_id",
+      "vehicle_id",
+      "move_timestamp",
+      "stop_timestamp",
+      "scheduled_departure_time"
+    ],
+    "field_descriptions": {
+      "service_date": "GTFS-RT start_date as int (YYYYMMDD).",
+      "trip_id": "GTFS-RT trip_id from TripDescriptor.",
+      "stop_id": "GTFS-RT stop_id from VehiclePosition.",
+      "vehicle_id": "GTFS-RT vehicle id from VehicleDescriptor.",
+      "move_timestamp": "Unix epoch seconds of earliest IN_TRANSIT_TO or INCOMING_AT VehiclePosition timestamp.",
+      "stop_timestamp": "Unix epoch seconds of earliest STOPPED_AT VehiclePosition timestamp or last StopTimeUpdate arrival.",
+      "scheduled_departure_time": "Seconds since service-date midnight of scheduled departure_time from GTFS stop_times.txt."
+    },
+    "reporting_convention": {
+      "timestamp_field": "For local civil day reporting: use move_timestamp, falling back to stop_timestamp if move_timestamp is null. Both are Unix epoch seconds. Convert to America/New_York timezone for civil day attribution.",
+      "note": "The chosen reporting timestamp is an operational convention; unmatched records remain in the archive."
+    },
+    "attribution": "MassDOT/MBTA GTFS-RT and LAMP data. See source URLs for licensing.",
+    "per_date_raw_parquet_sha256": {
+      "2025-12-24": "3538e96a9634382a7323d208419f13f99d6f66d72111159395f4c306fcfae634",
+      "2025-12-25": "5aa2f929d42bd060231a612de45b258dc2f2d5b6ad86100d2f60b5a503cce8d7",
+      "2025-12-26": "a8d8516e7cbfd7e104b457abb5439165d2d2a015f89616bd8cd87a1a6a7c2702",
+      "2025-12-27": "9fbcd55b6ddbebb71465545a07c1687d7a9bbb3baee516d7540762f935612ff4",
+      "2025-12-28": "f6f94eecb4d6485b5716b67ccb2c1a30ce6fa060caac1f7d6a56cf3118968dd2"
+    },
+    "extract_csv_sha256": "99fcaf113d2934e96e0fc936a594252e07fab62628575f265751fe1c258721c5"
+  }
+}

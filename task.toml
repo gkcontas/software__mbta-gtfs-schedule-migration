@@ -1,51 +1,42 @@
 schema_version = "1.1"
-artifacts = []
+artifacts = ["/app/db.sqlite3"]
 
 [task]
 name = "terminal/software__mbta-gtfs-schedule-migration"
-description = ""
-keywords = []
+description = "Migrate an operational database to normalized GTFS tables, produce per-service-day run-review and fleet-audit registers, replay each service day minute-by-minute to build a sparse change timeline, and expose read-only duty desk registers whose date-specific lookups remain within twice the single-day work budget after corrections. Restore overnight terminal relief plans and their single-arrival stand-downs from incomplete measurements. Publish one regional advance book chosen for its performance across hourly vehicle recalls."
+keywords = ["django", "sql", "operational-migration", "database-normalization", "gtfs", "lamp", "event-archive", "run-review", "timetable-anchor", "fleet-audit", "assignment", "point-in-time", "timeline", "replay"]
 [[task.authors]]
-name = ""
-email = ""
+name = "Gustavo"
+email = "guka3276@expert.micro1.ai"
 
 [metadata]
 source = "m1-rl-envs"
 environment_id = "terminal"
-task_id = ""
-# Task domain: Software, Operations, Security, ML, Science,
-# Hardware, or Media. Pick by the field the work is IN, not by
-# what you do in the terminal — debugging is a tag, not a domain.
-# Case-sensitive, and it must match the <domain>__ segment of [task].name above
-# (lowercased, e.g. Hardware -> hardware).
-category = ""
-# Choose the subdomain in Realm. RV uses a release-time snapshot and warns
-# when a label is missing; Realm validates on upload. e.g. Software: Algorithms,
-# Systems, Backend & Distributed Systems, Databases, Data Engineering, ...
-subcategory = ""
-# Why a capable model fails this task, and what the intended failure mode is.
-# The Runs tab measures difficulty; this is where you explain it.
+task_id = "13185"
+category = "Software"
+subcategory = "Backend & Distributed Systems"
+tags = ["django", "sql", "database", "operational-migration", "gtfs", "lamp"]
 difficulty_explanation = """
+The operator must reconcile five consecutive MBTA service days across a holiday using a legacy database, a published timetable and actual stop observations. A trip can change status after a rival is observed. A vehicle can be eligible for several blocks, and a withdrawal can change a different block's roster. The handoff must preserve both the completed registers and the earlier minute-by-minute decisions alongside functional departure and observation reports. The duty desk must continue to resolve claims and identify their contributing vehicles on a read-only replica after upstream evidence is withdrawn, corrected or restored. Terminal relief adds competing assignments, uncertain endpoint clocks, and cross-midnight relief shifts that must survive the loss of an arriving train. The region must commit before the incident is known, keep issued instructions binding, and compare whole distributions of recall outcomes across its three desks.
 """
-# How the reference solution actually performs the task.
 solution_explanation = """
+The reference uses the installed cutover commands to backfill the archive, import run decisions, populate the fleet and withdrawal registers, import the retrospective history, rebuild both reporting calendars and activate the service. The history processes observations in minute batches on their original service day. It tracks timetable evidence and vehicle eligibility as observations appear, reevaluates competing claims and records changes to the set of equally well-supported whole-day fleet rosters. For the relief desk it bounds missing clocks from nearby readings and prices feasible turns over each pooled night shift. For the regional book it scores executable ordinary plans against hourly recalls and publishes minimum-change repairs.
 """
-# How the verifier decides success independently of the supplied fixture.
 verification_explanation = """
+The separate verifier overlays only /app/db.sqlite3 on a trusted copy of the application. It checks source preservation, exact event links, holiday and overnight caches, reporting and idempotent imports. It derives run, fleet and withdrawal decisions from the public assets. An independent verifier implementation rebuilds the full minute-by-minute history from the GTFS and LAMP extracts. It compares every change of trip decision, vehicle set and vacancy flag, queries the reports at several cutoffs, and reimports the history after introducing stale records in a scratch database. The verifier also exercises the live duty desk on changing subsets of genuine observations and checks every trip decision and vehicle witness without refreshing the archived state. On a restored copy and after corrections, exact day-filtered answers are compared against an independent reference and their VM work is measured on one-day and five-day copies. The terminal verifier independently reconstructs endpoint bounds from source assets and checks every ordinary and revised plan through an exchange-graph analysis. A separate chronological solver checks frozen instructions and independently scores each complete regional profile; it accepts any jointly optimal dispatch book.
 """
 author_name = ""
 author_email = ""
-tags = []
-expert_time_estimate_hours = 0.0
+expert_time_estimate_hours = 5.0
 
 [verifier]
 timeout_sec = 3600.0
 environment_mode = "separate"
+user = "root"
 
-# Multi-hour budgets are expected for contract-and-rulebook tasks that drive a
-# live service; raise this to what the task actually needs (up to 18000).
 [agent]
 timeout_sec = 900.0
+user = "agent"
 
 [environment]
 build_timeout_sec = 600.0
@@ -53,7 +44,8 @@ cpus = 2
 memory_mb = 4096
 storage_mb = 10240
 gpus = 0
-network_mode = "public"
+network_mode = "allowlist"
+allowed_hosts = []
 mcp_servers = []
 
 [verifier.env]
