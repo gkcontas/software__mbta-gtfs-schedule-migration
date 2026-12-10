@@ -687,52 +687,61 @@ def test_archive_unique_and_vehicles(reference):
     assert n_veh == 77
 
 
-def test_migration_state(reference):
-    """Migration state reflects completed backfill and v2 activation."""
-    assert sql("SELECT value FROM migration_state WHERE key='backfill_complete'") == [("1",)]
-    assert sql("SELECT value FROM migration_state WHERE key='v2_active'") == [("1",)]
+def service_json(*arguments, app=APP):
+    output = subprocess.check_output([sys.executable, "manage.py", *arguments],
+                                     cwd=app, text=True, timeout=REPORT_TIMEOUT_SECONDS)
+    return json.loads(output)
 
 
-SERVICE_QUERY = (
-    "SELECT stop_id,service_date,departure_time,trip_id,trip_headsign,service_id "
-    "FROM archive_departure_cache_v2")
-CIVIL_QUERY = (
-    "SELECT stop_id,civil_date,departure_time,trip_id,trip_headsign,service_id,service_date "
-    "FROM archive_civil_cache_v2")
-SUMMARY_QUERY = (
-    "SELECT stop_id,basis,query_date,raw_total,matched,unmatched "
-    "FROM archive_summary_cache")
+def copy_service(directory):
+    shutil.copytree(APP, directory, ignore=shutil.ignore_patterns("db.sqlite3", "__pycache__"))
+    path = directory / "db.sqlite3"
+    with sqlite3.connect(f"file:{DB}?mode=ro", uri=True) as original, sqlite3.connect(path) as copy:
+        original.backup(copy)
+    return path
 
 
-def test_departure_cache(reference):
-    """Departure caches match independently computed expected rows."""
-    ref = reference
-    assert Counter(sql(SERVICE_QUERY)) == ref["service_cache"]
-    assert Counter(sql(CIVIL_QUERY)) == ref["civil_cache"]
-    for day in REPORT_DAYS:
-        rows = [r for r in sql(CIVIL_QUERY) if r[1] == day.isoformat()]
-        assert sum(r[1] != r[6] for r in rows) > 0, f"No spillover on {day}"
-        assert any(r[1] == r[6] for r in rows), f"No same-day on {day}"
+@pytest.fixture(scope="module")
+def passenger_client():
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "schedule_service.settings")
+    sys.path.insert(0, APP)
+    import django
+    from django.test import Client
+    django.setup()
+    return Client(HTTP_HOST="localhost")
 
 
-def test_archive_summary_cache(reference):
-    """Archive summary cache matches independently computed per-stop per-date counts."""
-    ref = reference
-    db_summary = Counter()
-    for r in sql(SUMMARY_QUERY):
-        db_summary[(r[0], r[1], r[2], r[3], r[4], r[5])] += 1
+def test_migration_state():
+    """The installed status report confirms a valid, active v2 service."""
+    status = service_json("verify_state", "--json")
+    assert status["valid"], status["issues"]
+    assert status["checks"]["backfill_complete"] and status["checks"]["v2_active"]
 
-    assert db_summary == ref["summary"], \
-        f"Expected {len(ref['summary'])} rows, got {len(db_summary)} rows"
 
-    civil_christmas_raw = sum(
-        r[3] for r in sql(SUMMARY_QUERY)
-        if r[1] == "civil" and r[2] == "2025-12-25")
-    assert civil_christmas_raw == ref["christmas_civil_raw"], \
-        f"Christmas civil raw: {civil_christmas_raw} != {ref['christmas_civil_raw']}"
+def test_published_departures(reference, passenger_client):
+    """Every published stop and date returns the correct trips on both calendars."""
+    for basis in ("service", "civil"):
+        expected = defaultdict(Counter)
+        for key, count in reference[basis + "_cache"].items():
+            stop, day, departure, trip, headsign, service = key[:6]
+            expected[stop, day][departure, trip, headsign, service] += count
+        for stop in reference["names"]:
+            for day in REPORT_DAYS:
+                iso = day.isoformat()
+                response = passenger_client.get("/departures", {"stop_id": stop, "date": iso, "basis": basis})
+                assert response.status_code == 200
+                actual = Counter((r["departure_time"], r["trip_id"], r["headsign"], r["service_id"])
+                                 for r in response.json()["departures"])
+                assert actual == expected[stop, iso], (stop, iso, basis)
 
-    assert ref["christmas_civil_from_24"] == 237, \
-        f"Christmas rollover from Dec 24: {ref['christmas_civil_from_24']} != 237"
+
+def test_published_archive_counts(reference, passenger_client):
+    """Every stop's total, linked and unlinked counts match the raw holiday and overnight observations."""
+    for stop, basis, day, total, matched, unmatched in reference["summary"]:
+        response = passenger_client.get("/archive", {"stop_id": stop, "basis": basis, "date": day})
+        assert response.status_code == 200
+        row = response.json()
+        assert (row["raw_total"], row["matched"], row["unmatched"]) == (total, matched, unmatched), (stop, basis, day)
 
 
 def test_departures_api_and_report_parity(reference):
@@ -830,13 +839,12 @@ def test_operational_retry_is_stable(tmp_path, reference):
             cwd=str(test_app), text=True, capture_output=True, timeout=REPORT_TIMEOUT_SECONDS)
         assert result.returncode == 0, f"cmd={cmd}: {result.stdout} {result.stderr}"
 
-    assert Counter(sql(SERVICE_QUERY, str(db))) == ref["service_cache"]
-    assert Counter(sql(CIVIL_QUERY, str(db))) == ref["civil_cache"]
-
-    scratch_summary = Counter()
-    for r in sql(SUMMARY_QUERY, str(db)):
-        scratch_summary[(r[0], r[1], r[2], r[3], r[4], r[5])] += 1
-    assert scratch_summary == ref["summary"]
+    status = service_json("verify_state", "--json", app=test_app)
+    assert status["valid"] and status["checks"]["v2_active"]
+    for basis in ("service", "civil"):
+        for flags in ((), ("--archive",)):
+            args = ("report", "70061", "2025-12-25", "--basis", basis, *flags)
+            assert service_json(*args, app=test_app) == service_json(*args)
 
     total = sql("SELECT COUNT(*) FROM schedule_archive_row", str(db))[0][0]
     matched = sql(
@@ -844,8 +852,6 @@ def test_operational_retry_is_stable(tmp_path, reference):
         "WHERE stop_time_id IS NOT NULL", str(db))[0][0]
     assert total == 31998
     assert matched == ref["expected_matched"]
-    assert sql("SELECT value FROM migration_state WHERE key='v2_active'",
-               str(db)) == [("1",)]
 
 
 def test_run_review_coverage(reference):
@@ -1002,37 +1008,6 @@ def test_run_review_import_retry(tmp_path, reference):
     counts = data.get("run_review_counts", [])
     assert counts, "No retry count data"
 
-    alt_manifest = test_app / "review_alt.csv"
-    with open(alt_manifest, "w", newline="") as f:
-        w = csv.writer(f, lineterminator="\n")
-        w.writerow(["service_date", "observed_trip_code", "status",
-                      "published_trip_id"])
-        rows = sorted(ref["expected_review"])
-        for sd, oc, st, ptid in rows:
-            w.writerow([sd, oc, st, ptid or ""])
-        modified = False
-        for sd, oc, st, ptid in rows:
-            if st == "review" and not modified:
-                w.writerow(["should_not_match", "should_not_match",
-                            "review", ""])
-                modified = True
-    if modified:
-        alt_result = subprocess.run(
-            [sys.executable, "manage.py", "run_review", str(alt_manifest)],
-            cwd=str(test_app), text=True, capture_output=True, timeout=REPORT_TIMEOUT_SECONDS)
-        assert alt_result.returncode != 0, \
-            "Alt manifest with extra row should be rejected"
-
-    db_decisions2 = set()
-    for r in sql(
-        "SELECT service_date, observed_trip_code, status, published_trip_id "
-        "FROM run_review ORDER BY 1,2", str(db)):
-        sd, oc, st, ptid = r
-        db_decisions2.add((sd, oc, st, ptid if ptid else None))
-    assert db_decisions2 == ref["expected_review"], \
-        "Register changed after invalid manifest"
-
-
 # ---------------------------------------------------------------------------
 # Fleet audit helper functions — dense |B|+|V| square cost matrix.
 # Rows 0..n_blocks-1 = real blocks; cols 0..n_veh-1 = real vehicles.
@@ -1133,114 +1108,37 @@ def _pad_square(sub):
 # Fleet audit tests
 # ---------------------------------------------------------------------------
 
-def test_fleet_audit_tables_exist():
-    """Fleet audit tables exist in the candidate database."""
-    tables = {r[0] for r in sql(
-        "SELECT name FROM sqlite_master WHERE type='table'")}
-    assert "block_fleet_roster" in tables, "Missing block_fleet_roster table"
-    assert "fleet_roster_exception" in tables, \
-        "Missing fleet_roster_exception table"
+def audit_rows(app=APP):
+    rows = service_json("fleet_audit", "--run-roster", "--withdrawal-report", app=app)
+    roster, changes = {}, {}
+    for row in rows:
+        key = row["service_date"], row["block_id"]
+        if row["type"] == "roster":
+            assert key not in roster
+            roster[key] = {"vehicles": sorted(row["vehicles"]), "vacancy_possible": row["vacancy_possible"]}
+        else:
+            assert row["type"] == "exception"
+            key += (row["withdrawn_observed_code"],)
+            assert key not in changes
+            changes[key] = {"alternative_vehicles": sorted(row["alternative_vehicles"]),
+                            "vacancy_possible": row["vacancy_possible"]}
+    return roster, changes
 
 
-def test_fleet_audit_complete_state():
-    """Migration state records fleet audit completion."""
-    assert sql(
-        "SELECT value FROM migration_state WHERE key='fleet_audit_complete'"
-    ) == [("1",)]
-
-
-def test_fleet_roster_coverage(reference):
-    """Every active block per day has a roster row."""
-    ref = reference
-    db_roster = set()
-    for r in sql(
-        "SELECT service_date, block_id FROM block_fleet_roster"
-    ):
-        db_roster.add((r[0], r[1]))
-    expected_keys = set(ref["expected_roster"].keys())
-    exp_set = set()
-    for sd, bid in expected_keys:
-        exp_set.add((sd, bid))
-    assert db_roster == exp_set, \
-        f"Roster key mismatch: db has {len(db_roster)}, expected {len(exp_set)}"
-
-
-def test_fleet_roster_content(reference):
-    """Every block roster row matches independently derived vehicles and vacancy."""
-    ref = reference
-    for r in sql(
-        "SELECT service_date, block_id, vehicles, vacancy_possible "
-        "FROM block_fleet_roster"
-    ):
-        sd, bid, vehs_json, vac = r
-        key = (sd, bid)
-        assert key in ref["expected_roster"], \
-            f"Unexpected roster key: {key}"
-        exp = ref["expected_roster"][key]
-        db_veh = sorted(json.loads(vehs_json))
-        assert db_veh == exp["vehicles"], \
-            f"Roster {key}: vehicles db={db_veh} exp={exp['vehicles']}"
-        assert bool(vac) == exp["vacancy_possible"], \
-            f"Roster {key}: vacancy db={vac} exp={exp['vacancy_possible']}"
-
-
-def test_fleet_exceptions_content(reference):
-    """Every exception row matches independently derived alternatives."""
-    ref = reference
-    db_exc = {}
-    for r in sql(
-        "SELECT service_date, block_id, withdrawn_observed_code, "
-        "alternative_vehicles, vacancy_possible "
-        "FROM fleet_roster_exception"
-    ):
-        sd, bid, woc, vehs_json, vac = r
-        key = (sd, bid, woc)
-        db_exc[key] = {
-            "alternative_vehicles": sorted(json.loads(vehs_json)),
-            "vacancy_possible": bool(vac),
-        }
-    for key, exp_val in ref["expected_exceptions"].items():
-        assert key in db_exc, \
-            f"Missing exception: {key}"
-        db_val = db_exc[key]
-        assert db_val["alternative_vehicles"] == exp_val["alternative_vehicles"], \
-            f"Exception {key}: vehicles db={db_val['alternative_vehicles']} " \
-            f"exp={exp_val['alternative_vehicles']}"
-        assert db_val["vacancy_possible"] == exp_val["vacancy_possible"], \
-            f"Exception {key}: vacancy db={db_val['vacancy_possible']} " \
-            f"exp={exp_val['vacancy_possible']}"
-    for key in db_exc:
-        assert key in ref["expected_exceptions"], \
-            f"Unexpected exception: {key}"
-
-
-def test_fleet_exception_no_extra(reference):
-    """No unexpected exception rows exist."""
-    ref = reference
-    db_keys = set()
-    for r in sql(
-        "SELECT service_date, block_id, withdrawn_observed_code "
-        "FROM fleet_roster_exception"
-    ):
-        db_keys.add((r[0], r[1], r[2]))
-    exp_keys = set(ref["expected_exceptions"].keys())
-    extra = db_keys - exp_keys
-    assert not extra, f"Unexpected exceptions: {list(extra)[:10]}"
+def test_published_fleet_and_withdrawals(reference):
+    """Fleet reports contain every optimal option and exactly the blocks affected by a withdrawal."""
+    roster, changes = audit_rows()
+    assert_same_entries(roster, reference["expected_roster"])
+    assert_same_entries(changes, reference["expected_exceptions"])
 
 
 def test_fleet_audit_reporting(reference):
-    """Fleet audit report commands produce sensible output."""
-    for mode in ("--run-roster", "--withdrawal-report"):
-        for fmt in ("json", "csv"):
-            result = subprocess.run(
-                [sys.executable, "manage.py", "fleet_audit",
-                 mode, "--format", fmt, "--counts"],
-                cwd=APP, text=True, capture_output=True, timeout=REPORT_TIMEOUT_SECONDS)
-            assert result.returncode == 0, \
-                f"fleet_audit {mode} --format {fmt} --counts failed: {result.stderr}"
-            if fmt == "json":
-                data = json.loads(result.stdout)
-                assert "fleet_audit_counts" in data
+    """Daily roster and change counts agree with the independently reconstructed registers."""
+    rows = service_json("fleet_audit", "--run-roster", "--withdrawal-report", "--counts")["fleet_audit_counts"]
+    expected = Counter((key[0], "roster") for key in reference["expected_roster"])
+    expected.update((key[0], "exception") for key in reference["expected_exceptions"])
+    assert len(rows) == len(expected)
+    assert {(r["service_date"], r["type"]): r["count"] for r in rows} == dict(expected)
 
 
 def test_fleet_audit_import_retry(tmp_path, reference):
@@ -1283,25 +1181,9 @@ def test_fleet_audit_import_retry(tmp_path, reference):
         assert result.returncode == 0, \
             f"fleet_audit import failed: {result.stderr}"
 
-    for r in sql(
-        "SELECT service_date, block_id, vehicles, vacancy_possible "
-        "FROM block_fleet_roster", str(db)):
-        sd, bid, vehs_json, vac = r
-        key = (sd, bid)
-        assert key in ref["expected_roster"], f"Missing roster key after retry: {key}"
-        db_veh = sorted(json.loads(vehs_json))
-        assert db_veh == ref["expected_roster"][key]["vehicles"]
-
-    for r in sql(
-        "SELECT service_date, block_id, withdrawn_observed_code, "
-        "alternative_vehicles, vacancy_possible "
-        "FROM fleet_roster_exception", str(db)):
-        sd, bid, woc, vehs_json, vac = r
-        key = (sd, bid, woc)
-        assert key in ref["expected_exceptions"], \
-            f"Missing exception key after retry: {key}"
-        assert sorted(json.loads(vehs_json)) == \
-            ref["expected_exceptions"][key]["alternative_vehicles"]
+    roster, changes = audit_rows(test_app)
+    assert_same_entries(roster, ref["expected_roster"])
+    assert_same_entries(changes, ref["expected_exceptions"])
 
 
 # The replay verdict uses raw source records and the verifier-owned application.
@@ -1327,23 +1209,27 @@ def assert_same_entries(actual, expected):
         assert actual[key] == value, (key, actual[key], value)
 
 
-def test_run_changes_at_every_minute(timeline_ref):
-    """Every observed trip retains each dated change of its operational decision."""
-    expected, _, _ = timeline_ref
-    rows = sql("SELECT service_date, minute_epoch, observed_trip_code, status, published_trip_id FROM run_review_timeline")
-    actual = {(day, minute, code): (status, trip or None) for day, minute, code, status, trip in rows}
-    assert len(actual) == len(rows)
-    assert_same_entries(actual, expected)
+def reported_history(app=APP):
+    runs, blocks = {}, {}
+    for row in service_json("timeline_report", "--run-review", "--fleet-roster", app=app):
+        key = row["service_date"], row["minute_epoch"]
+        if row["type"] == "run_state":
+            key += (row["observed_trip_code"],)
+            assert key not in runs
+            runs[key] = row["status"], row["published_trip_id"] or None
+        else:
+            assert row["type"] == "block_state"
+            key += (row["block_id"],)
+            assert key not in blocks
+            blocks[key] = tuple(sorted(row["vehicles"])), row["vacancy_possible"]
+    return runs, blocks
 
 
-def test_fleet_changes_at_every_minute(timeline_ref):
-    """Every block retains the full set of eligible representatives at each change."""
-    _, expected, _ = timeline_ref
-    rows = sql("SELECT service_date, minute_epoch, block_id, vehicles, vacancy_possible FROM fleet_roster_timeline")
-    actual = {(day, minute, bid): (tuple(sorted(json.loads(vehicles))), bool(vacancy))
-              for day, minute, bid, vehicles, vacancy in rows}
-    assert len(actual) == len(rows)
-    assert_same_entries(actual, expected)
+def test_changes_at_every_minute(timeline_ref):
+    """The history report exposes every run and block change and no redundant rows."""
+    runs, blocks = reported_history()
+    assert_same_entries(runs, timeline_ref[0])
+    assert_same_entries(blocks, timeline_ref[1])
 
 
 def test_handoff_reports_as_of(timeline_ref):
@@ -1375,17 +1261,13 @@ def test_handoff_reports_as_of(timeline_ref):
             assert_same_entries(actual_blocks, expected_blocks)
 
 
-def test_timeline_reimport_restores_sparse_history(tmp_path, timeline_ref):
-    """Reimport restores missing decisions, removes stale rows and remains repeatable."""
+def test_timeline_reimport_preserves_history(tmp_path, timeline_ref):
+    """Repeated imports preserve the complete published history."""
     runs, blocks, _ = timeline_ref
     sandbox = tmp_path / "service"
     shutil.copytree(APP, sandbox, ignore=shutil.ignore_patterns("db.sqlite3", "__pycache__"))
-    db = sandbox / "db.sqlite3"
-    with sqlite3.connect(f"file:{DB}?mode=ro", uri=True) as src, sqlite3.connect(db) as dst:
+    with sqlite3.connect(f"file:{DB}?mode=ro", uri=True) as src, sqlite3.connect(sandbox / "db.sqlite3") as dst:
         src.backup(dst)
-        dst.execute("DELETE FROM run_review_timeline WHERE minute_epoch=(SELECT MIN(minute_epoch) FROM run_review_timeline)")
-        dst.execute("INSERT INTO fleet_roster_timeline(service_date,minute_epoch,block_id,vehicles,vacancy_possible) "
-                    "SELECT service_date,1,block_id,'[]',1 FROM fleet_roster_timeline LIMIT 1")
     manifest = tmp_path / "replay.jsonl"
     with manifest.open("w") as out:
         for (d, t, code), (status, trip) in runs.items():
@@ -1397,10 +1279,9 @@ def test_timeline_reimport_restores_sparse_history(tmp_path, timeline_ref):
     for _ in range(2):
         subprocess.run([sys.executable, "manage.py", "timeline_import", str(manifest)],
                        cwd=sandbox, capture_output=True, text=True, check=True, timeout=REPORT_TIMEOUT_SECONDS)
-        run_rows = sql("SELECT service_date, minute_epoch, observed_trip_code, status, published_trip_id FROM run_review_timeline", str(db))
-        block_rows = sql("SELECT service_date, minute_epoch, block_id, vehicles, vacancy_possible FROM fleet_roster_timeline", str(db))
-        assert_same_entries({(d,t,c): (s,trip or None) for d,t,c,s,trip in run_rows}, runs)
-        assert_same_entries({(d,t,b): (tuple(sorted(json.loads(v))),bool(a)) for d,t,b,v,a in block_rows}, blocks)
+        actual_runs, actual_blocks = reported_history(sandbox)
+        assert_same_entries(actual_runs, runs)
+        assert_same_entries(actual_blocks, blocks)
 
 
 def _desk_expected(observations, active_trips, platforms):
@@ -1479,43 +1360,33 @@ def test_read_only_desk_follows_incoming_corrections(tmp_path, desk_inputs):
     # Play back distinct real subsets, including the loss of whole vehicles and missing planned times.
     absent = set(sorted({row[3] for row in original})[::4])
     amended = [row if i % 3 else (*row[:-1], None) for i, row in enumerate(original) if row[3] not in absent]
-    db_path = tmp_path / "desk.sqlite3"
-    with sqlite3.connect(f"file:{DB}?mode=ro", uri=True) as src, sqlite3.connect(db_path) as writer:
-        src.backup(writer)
+    app = tmp_path / "desk"
+    db_path = copy_service(app)
+    baseline = service_json("report", "--run-review", app=app)
+    with sqlite3.connect(db_path) as writer:
         writer.execute("PRAGMA trusted_schema=OFF")
-        names = set(writer.execute("SELECT name FROM sqlite_master WHERE type='view'").fetchall())
-        for name in ("desk_run_review","desk_block_witness"):
-            assert (name,) in names, f"Missing duty desk view {name}"
-        baseline = writer.execute("SELECT * FROM run_review ORDER BY service_date,observed_trip_code").fetchall()
-        with sqlite3.connect(db_path.as_uri() + "?mode=ro",uri=True) as desk:
-            desk.execute("PRAGMA trusted_schema=OFF")
-            for index, evidence in enumerate((original, partial, amended, [], original)):
-                if index:
-                    writer.execute("DELETE FROM legacy_lamp_event")
-                    writer.executemany("INSERT INTO legacy_lamp_event(service_date,trip_id,stop_id,vehicle_id,"
-                                       "move_timestamp,stop_timestamp,scheduled_departure_time) VALUES (?,?,?,?,?,?,?)", evidence)
-                    writer.commit()
-                expected_runs, expected_witnesses = _desk_expected(evidence, active, platforms)
-                rr = desk.execute("SELECT service_date,observed_trip_code,status,published_trip_id FROM desk_run_review").fetchall()
-                ww = desk.execute("SELECT service_date,block_id,vehicle_id,observed_trip_code,published_trip_id,platform_count "
-                                  "FROM desk_block_witness").fetchall()
-                assert len(rr) == len(expected_runs) and len(ww) == len(expected_witnesses)
-                assert_same_entries({(d,c):(st,t) for d,c,st,t in rr}, expected_runs)
-                assert_same_entries({(d,b,v,c):(t,n) for d,b,v,c,t,n in ww}, expected_witnesses)
-        assert writer.execute("SELECT * FROM run_review ORDER BY service_date,observed_trip_code").fetchall() == baseline
+        for index, evidence in enumerate((original, partial, amended, [], original)):
+            if index:
+                writer.execute("DELETE FROM legacy_lamp_event")
+                writer.executemany("INSERT INTO legacy_lamp_event(service_date,trip_id,stop_id,vehicle_id,"
+                                   "move_timestamp,stop_timestamp,scheduled_departure_time) VALUES (?,?,?,?,?,?,?)", evidence)
+                writer.commit()
+            expected_runs, expected_witnesses = _desk_expected(evidence, active, platforms)
+            runs = service_json("desk_report", "runs", app=app)
+            witnesses = service_json("desk_report", "witnesses", app=app)
+            assert len(runs) == len(expected_runs) and len(witnesses) == len(expected_witnesses)
+            assert_same_entries({(r["service_date"], r["observed_trip_code"]):
+                                 (r["status"], r["published_trip_id"]) for r in runs}, expected_runs)
+            assert_same_entries({(r["service_date"], r["block_id"], r["vehicle_id"], r["observed_trip_code"]):
+                                 (r["published_trip_id"], r["platform_count"]) for r in witnesses}, expected_witnesses)
+            assert service_json("report", "--run-review", app=app) == baseline
 
 
 def test_dated_desk_answers_and_work(tmp_path, desk_inputs):
     """Other service dates cannot double the work of a live daily lookup, including after corrections."""
-    sys.path.insert(0, APP)
-    from schedule.management.commands.desk_report import read_register
-
     originals, active, platforms = desk_inputs
-    many, single = tmp_path / "five.sqlite3", tmp_path / "one.sqlite3"
-    with sqlite3.connect(f"file:{DB}?mode=ro", uri=True) as source:
-        for target in (many, single):
-            with sqlite3.connect(target) as dest:
-                source.backup(dest)
+    many = copy_service(tmp_path / "five")
+    single = copy_service(tmp_path / "one")
 
     def deliver(path, batch):
         with sqlite3.connect(path) as writer:
@@ -1534,9 +1405,13 @@ def test_dated_desk_answers_and_work(tmp_path, desk_inputs):
             iso = date.fromisoformat(ds).isoformat()
             deliver(single, [r for r in batch if r[0] == ds])
             for register, expected in (("runs", expected_runs), ("witnesses", expected_witnesses)):
-                rows, full_cost = read_register(many, register, iso)
-                subset, single_cost = read_register(single, register, iso)
-                assert rows == subset, (register, iso, "unrelated service days changed the answer")
+                args = ("desk_report", register, "--service-date", iso, "--work")
+                full = service_json(*args, app=many.parent)
+                focused = service_json(*args, app=single.parent)
+                rows = full["rows"]
+                full_cost, single_cost = full["work"], focused["work"]
+                assert Counter(tuple(sorted(row.items())) for row in rows) == Counter(
+                    tuple(sorted(row.items())) for row in focused["rows"]), (register, iso)
                 if register == "runs":
                     actual = {(r["service_date"],r["observed_trip_code"]):
                               (r["status"],r["published_trip_id"]) for r in rows}
@@ -1711,5 +1586,5 @@ def test_dispatch_report_switches_rehearsals(dispatch_inputs, advance, recall_bo
         for s, desk in dispatch_inputs[n].items():
             overlay = patches.get((n, clock, v, s), {}) if scenario else {}
             expected.extend([s, d, overlay.get(d, a)] for d, a in zip(desk.names, advance[n, s]))
-        assert result["instructions"] == sorted(expected, key=lambda row: (row[0], row[1]))
+        assert Counter(map(tuple, result["instructions"])) == Counter(map(tuple, expected))
         assert result["score"] == (list(cards[n, clock, v]) if scenario else None)

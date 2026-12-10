@@ -27,6 +27,7 @@ RUN pip3 install --break-system-packages 'django>=5.0,<5.1'
 
 RUN useradd -m -s /bin/bash agent
 
+COPY HANDOFF.md /app/HANDOFF.md
 COPY --chown=agent:agent manage.py /app/manage.py
 COPY --chown=agent:agent requirements.txt /app/requirements.txt
 COPY --chown=agent:agent schedule_service/ /app/schedule_service/

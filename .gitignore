@@ -5,3 +5,4 @@
 /jobs/
 /.rv-build-*/
 /.rv-evidence-backup/
+*.zip

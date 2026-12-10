@@ -9,13 +9,13 @@ desk_block_witness(service_date, block_id, vehicle_id, observed_trip_code,
   One row per accepted run and nonblank vehicle seen at two or more distinct
   platforms. Count the observed platforms and use the published trip's GTFS block.
 
-Both registers are ordinary persistent SQLite views. The full and daily
+Both registers must be readable on a read-only SQLite connection. The full and daily
 reports must follow the incoming observations immediately. For date-specific
 reports the service can optionally read a named SELECT from an operator-owned
 table desk_date_query(register TEXT PRIMARY KEY, statement TEXT NOT NULL).
 Register names are runs and witnesses. The saved SELECT accepts a named
 :service_date parameter in YYYY-MM-DD format and returns the same named
-columns as its view. Without an entry, the reader filters the public view.
+columns as its register. Without an entry, the reader filters the public register.
 
 --work reports database work in units of 1,000 SQLite VM instructions, rounded
 up for accounting. Duty desk acceptance repeats the same date lookup on a copy

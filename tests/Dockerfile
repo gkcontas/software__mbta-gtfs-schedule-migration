@@ -25,9 +25,6 @@ RUN apt-get update \
 
 RUN pip3 install --break-system-packages 'django>=5.0,<5.1'
 
-# Trusted verifier-owned files — NOT overlaid by candidate artifacts.
-# The candidate only provides /app/db.sqlite3; the verifier brings its
-# own trusted schedule app code, settings, and fixture.
 COPY verifier_app/manage.py /app/manage.py
 COPY verifier_app/schedule_service/ /app/schedule_service/
 COPY verifier_app/schedule/ /app/schedule/
